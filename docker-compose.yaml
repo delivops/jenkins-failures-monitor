@@ -1,0 +1,5 @@
+services:
+  jenkins-failure-monitor:
+    container_name: jenkins-failure-monitor
+    build: .
+    env_file: .env
