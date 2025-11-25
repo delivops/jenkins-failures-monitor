@@ -15,23 +15,48 @@ class JenkinsClient:
         self.auth = (config.JENKINS_USER, config.JENKINS_TOKEN)
         
     def get_all_jobs(self) -> List[str]:
-        """Get list of all job names."""
+        """Get list of all job names, including jobs in folders."""
         print("🔍 Fetching all Jenkins jobs...")
-        url = f"{self.base_url}/api/json?tree=jobs[name]"
+        jobs = self._get_jobs_recursive(self.base_url)
+        print(f"📊 Found {len(jobs)} total jobs")
+        return jobs
+    
+    def _get_jobs_recursive(self, base_url: str) -> List[str]:
+        """Recursively get jobs from a path, including jobs inside folders."""
+        url = f"{base_url}/api/json?tree=jobs[name,_class]"
         response = requests.get(url, auth=self.auth)
         response.raise_for_status()
         
         jobs_data = response.json()
-        job_count = len(jobs_data['jobs'])
-        print(f"📊 Found {job_count} total jobs")
-        return [job['name'] for job in jobs_data['jobs']]
+        job_names = []
+        
+        for job in jobs_data.get('jobs', []):
+            job_name = job['name']
+            job_class = job.get('_class', '')
+            
+            # Check if this is a folder
+            if 'folder' in job_class.lower():
+                # Recursively get jobs from this folder
+                folder_url = f"{base_url}/job/{requests.utils.quote(job_name, safe='')}"
+                nested_jobs = self._get_jobs_recursive(folder_url)
+                # Prefix nested jobs with folder path
+                job_names.extend([f"{job_name}/{nested}" for nested in nested_jobs])
+            else:
+                job_names.append(job_name)
+        
+        return job_names
+    
+    def _job_path(self, job_name: str) -> str:
+        """Convert job name (with slashes for folders) to Jenkins URL path."""
+        parts = job_name.split('/')
+        return '/job/'.join(requests.utils.quote(p, safe='') for p in parts)
     
     def get_job_failures_count(self, job_name: str, since: datetime) -> int:
         """Get count of failed builds for a job since the given time."""
         since_timestamp = int(since.timestamp() * 1000)  # Convert to milliseconds
         
         # Get builds from the job
-        url = f"{self.base_url}/job/{job_name}/api/json?tree=builds[number,timestamp,result]"
+        url = f"{self.base_url}/job/{self._job_path(job_name)}/api/json?tree=builds[number,timestamp,result]"
         try:
             response = requests.get(url, auth=self.auth)
             response.raise_for_status()
